@@ -1,61 +1,62 @@
+
 const express = require("express");
 const axios = require("axios");
-const protect = require("../middleware/auth");
 
 const router = express.Router();
 
-const forwardRequest = (serviceUrl, servicePath) => {
-    return async (req, res, next) => {
+// Generic proxy function
+const proxyRequest = (serviceUrl) => {
+    return async (req, res) => {
         try {
-            const response = await axios({
-                method: req.method,
-                url: `${serviceUrl}${servicePath}${req.url}`,
-                data: req.body,
-                headers: {
-                    "x-user-id": req.user.userId,
-                    "content-type": req.headers["content-type"] || "application/json"
-                },
-                timeout: 10000
-            });
-
-            res.status(response.status).json(response.data);
-
-        } catch (error) {
-            if (error.response) {
-                return res.status(error.response.status).json(
-                    error.response.data
-                );
+            if (!serviceUrl) {
+                return res.status(503).json({
+                    success: false,
+                    message: "Target service is not configured"
+                });
             }
 
-            const proxyError = new Error(
-                "Downstream service unavailable"
-            );
+            // Remove the /api prefix before forwarding
+            const downstreamPath = req.originalUrl.replace(/^\/api/, "");
 
-            proxyError.statusCode = 502;
+            const response = await axios({
+                method: req.method,
+                url: `${serviceUrl}${downstreamPath}`,
+                data: req.body,
+                headers: {
+                    Authorization: req.headers.authorization || "",
+                    "Content-Type": req.headers["content-type"] || "application/json"
+                },
+                timeout: 10000,
+                validateStatus: () => true
+            });
 
-            next(proxyError);
+            return res.status(response.status).send(response.data);
+
+        } catch (error) {
+            console.error("Gateway proxy error:", error.message);
+
+            return res.status(502).json({
+                success: false,
+                message: "Downstream service unavailable"
+            });
         }
     };
 };
 
-// Endpoint Service
-router.use(
-    "/endpoints",
-    protect,
-    forwardRequest(
-        process.env.ENDPOINT_SERVICE_URL,
-        "/api/endpoints"
-    )
+// Endpoint Service proxy
+const endpointProxy = proxyRequest(
+    process.env.ENDPOINT_SERVICE_URL
 );
 
-// Ingest Service
-router.use(
-    "/events",
-    protect,
-    forwardRequest(
-        process.env.INGEST_SERVICE_URL,
-        "/api/events"
-    )
+// Ingest Service proxy
+const ingestProxy = proxyRequest(
+    process.env.INGEST_SERVICE_URL
 );
+
+// Forward endpoint requests
+router.use("/endpoints", endpointProxy);
+
+// Forward event requests
+router.use("/events", ingestProxy);
 
 module.exports = router;
