@@ -8,7 +8,9 @@ const connectDB = async () => {
 
     await mongoose.connect(process.env.MONGO_URI);
 
-    console.log("Delivery Worker connected to MongoDB");
+    console.log(
+        `Delivery Worker connected to MongoDB (db: ${mongoose.connection.name})`
+    );
 };
 
 module.exports = connectDB;

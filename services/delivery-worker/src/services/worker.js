@@ -15,8 +15,11 @@ const LOCK_TIMEOUT = Number(
 );
 
 let stopping = false;
+let sleepTimer = null;
+let wakeSleep = null;
+let lastIdleKey = null;
 
-const claimJob = async () => {
+const claimJob = async (workerId = WORKER_ID) => {
     const now = new Date();
 
     const expiredLock = new Date(
@@ -25,15 +28,22 @@ const claimJob = async () => {
 
     return DeliveryJob.findOneAndUpdate(
         {
-            // Respect each job's own maximum attempts.
+            // Respect each job's own maximum attempts (defaulting if omitted).
             $expr: {
-                $lt: ["$attempts", "$maxAttempts"]
+                $lt: [
+                    { $ifNull: ["$attempts", 0] },
+                    { $ifNull: ["$maxAttempts", 5] }
+                ]
             },
 
             $or: [
                 {
                     status: { $in: ["pending", "retrying"] },
-                    nextRetryAt: { $lte: now }
+                    $or: [
+                        { nextRetryAt: { $lte: now } },
+                        { nextRetryAt: null },
+                        { nextRetryAt: { $exists: false } }
+                    ]
                 },
                 {
                     status: "processing",
@@ -45,7 +55,7 @@ const claimJob = async () => {
             $set: {
                 status: "processing",
                 lockedAt: now,
-                lockedBy: WORKER_ID,
+                lockedBy: workerId,
                 claimToken: randomUUID()
             }
         },
@@ -59,23 +69,92 @@ const claimJob = async () => {
     );
 };
 
+const logIdleDiagnostics = async () => {
+    const [counts, nextScheduled] = await Promise.all([
+        DeliveryJob.aggregate([
+            {
+                $match: {
+                    status: { $in: ["pending", "retrying", "processing"] }
+                }
+            },
+            {
+                $group: {
+                    _id: "$status",
+                    count: { $sum: 1 }
+                }
+            }
+        ]),
+        DeliveryJob.findOne({
+            status: { $in: ["pending", "retrying"] },
+            nextRetryAt: { $ne: null }
+        })
+            .sort({ nextRetryAt: 1 })
+            .select("status nextRetryAt attempts maxAttempts")
+            .lean()
+    ]);
+
+    const byStatus = { pending: 0, retrying: 0, processing: 0 };
+    for (const row of counts) {
+        byStatus[row._id] = row.count;
+    }
+
+    const nextRetryIso = nextScheduled?.nextRetryAt
+        ? new Date(nextScheduled.nextRetryAt).toISOString()
+        : "none";
+
+    const idleKey = `${byStatus.pending}:${byStatus.retrying}:${byStatus.processing}:${nextRetryIso}`;
+    if (idleKey === lastIdleKey) {
+        return;
+    }
+    lastIdleKey = idleKey;
+
+    console.log(
+        `[${WORKER_ID} pid=${process.pid}] Idle: no claimable jobs (pending=${byStatus.pending}, retrying=${byStatus.retrying}, processing=${byStatus.processing}, nextRetryAt=${nextRetryIso})`
+    );
+};
+
 const sleep = (ms) => {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    if (stopping) {
+        return Promise.resolve();
+    }
+
+    return new Promise((resolve) => {
+        wakeSleep = () => {
+            if (sleepTimer) {
+                clearTimeout(sleepTimer);
+                sleepTimer = null;
+            }
+            wakeSleep = null;
+            resolve();
+        };
+
+        sleepTimer = setTimeout(() => {
+            sleepTimer = null;
+            wakeSleep = null;
+            resolve();
+        }, ms);
+    });
 };
 
 const startWorker = async () => {
-    console.log(`Delivery Worker started: ${WORKER_ID}`);
+    console.log(
+        `Delivery Worker started: ${WORKER_ID} (pid=${process.pid}, db=${DeliveryJob.db.name}, collection=${DeliveryJob.collection.name}, pollInterval=${POLL_INTERVAL}ms, lockTimeout=${LOCK_TIMEOUT}ms)`
+    );
 
     while (!stopping) {
         try {
             const job = await claimJob();
 
             if (!job) {
+                await logIdleDiagnostics();
                 await sleep(POLL_INTERVAL);
                 continue;
             }
 
-            console.log(`Claimed job: ${job._id}`);
+            lastIdleKey = null;
+            console.log(
+                `[${WORKER_ID} pid=${process.pid}] Claimed job: ${job._id} (attempt=${job.attempts + 1}/${job.maxAttempts}, claimToken=${job.claimToken})`
+            );
 
             await processDelivery(job);
 
@@ -94,9 +173,13 @@ const startWorker = async () => {
 
 const stopWorker = () => {
     stopping = true;
+    if (wakeSleep) {
+        wakeSleep();
+    }
 };
 
 module.exports = {
+    claimJob,
     startWorker,
     stopWorker
 };
