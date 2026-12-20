@@ -136,19 +136,23 @@ sequenceDiagram
 
 ---
 
-## Verifying Webhook Signatures
+## Verifying Webhook Signatures & Deduplicating Deliveries
 
 Every outbound webhook request includes these headers:
 
 - `Content-Type: application/json`
 - `X-HookRelay-Event`: Event name (for example, `user.created`)
-- `X-HookRelay-Delivery`: Unique `DeliveryJob` ID
+- `X-HookRelay-Delivery`: Unique `DeliveryJob` ID (**stable across retries**)
 - `X-HookRelay-Signature`: `sha256=<hex_digest>` computed over the exact raw JSON body using the endpoint's 32-byte hex signing `secret`
 
-Example verification middleware in Express:
+> **At-least-once delivery & deduplication:** HookRelay guarantees **at-least-once** delivery. If your server processes a webhook but times out before returning `2xx`, or a worker lock expires mid-flight, the job will be retried. Receivers should treat `X-HookRelay-Delivery` as an idempotency key and deduplicate processed deliveries against it (since its value stays identical on every retry).
+
+Example verification + deduplication handler in Express:
 
 ```js
 const crypto = require("crypto");
+
+const processedDeliveries = new Set(); // Use Redis or your database in production
 
 function verifyHookRelaySignature(rawBody, signatureHeader, secret) {
   if (!signatureHeader || !signatureHeader.startsWith("sha256=")) {
@@ -168,6 +172,11 @@ function verifyHookRelaySignature(rawBody, signatureHeader, secret) {
 
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
+
+// Inside your raw-body webhook route:
+// const deliveryId = req.get("X-HookRelay-Delivery");
+// if (processedDeliveries.has(deliveryId)) return res.status(200).send("Already processed");
+// processedDeliveries.add(deliveryId);
 ```
 
 ---
@@ -176,19 +185,25 @@ function verifyHookRelaySignature(rawBody, signatureHeader, secret) {
 
 ```text
 hookrelay/
-├── docker-compose.yml                  # MongoDB 7 container with persistent volume & healthcheck
+├── .env.example                        # Root reference of environment variables across services
+├── docker-compose.yml                  # MongoDB 7 container only (local dev database)
 ├── client/                             # React 19 + Vite + Tailwind CSS dashboard (:5173)
 │   └── src/
 │       ├── App.jsx                     # Auth, Overview, Endpoints, Send Event, Deliveries, Settings
 │       └── services/api.js             # Axios client with JWT bearer interceptor
 └── services/
+    ├── shared/                         # Canonical Mongoose model factories shared across services
+    │   └── models/
+    │       ├── Endpoint.js
+    │       ├── Event.js
+    │       └── DeliveryJob.js
     ├── gateway-service/                # Auth + rate-limited API Gateway (:4000)
     ├── endpoint-service/               # Endpoint CRUD, URL validation, secret generation (:4001)
     ├── ingest-service/                 # Event validation & DeliveryJob fan-out (:4002)
     └── delivery-worker/                # Atomic job claiming, HMAC signing, backoff retries & DLQ
         └── src/
             ├── config/db.js            # MongoDB connection
-            ├── models/                 # Event, Endpoint, DeliveryJob, DeliveryAttempt
+            ├── models/                 # Re-exports shared models + DeliveryAttempt
             ├── services/
             │   ├── worker.js           # Polling loop, atomic claimJob, idle diagnostics, graceful stop
             │   └── delivery.service.js # Signing, HTTP delivery, ownership checks, retry/dead transitions
@@ -222,15 +237,19 @@ hookrelay/
 - **Node.js** `>= 20` and **npm**
 - **Docker** & **Docker Compose** (for MongoDB 7)
 
-### 1. Start MongoDB
+### 1. Start MongoDB (Docker)
+
+`docker-compose.yml` is **MongoDB-only** for local development—the Node.js services and React client run locally via `npm run dev` (individual service `Dockerfile`s are not wired into Compose yet).
 
 ```sh
 docker compose up -d
 ```
 
+> **Local dev security note:** `docker-compose.yml` exposes MongoDB on port `27017` **without authentication** for local development convenience. Never expose an unauthenticated MongoDB instance on a public network or in production—enable SCRAM authentication and bind to private networking before deploying.
+
 ### 2. Configure Environment Variables
 
-Create a `.env` file in each service folder:
+See [`.env.example`](.env.example) at the repo root for the full reference, and create a `.env` file in each service folder:
 
 **`services/gateway-service/.env`**
 ```env
@@ -259,7 +278,7 @@ JWT_SECRET=replace-with-a-long-random-secret-at-least-32-chars
 NODE_ENV=development
 ```
 
-**`services/delivery-worker/.env`** (see [`.env.example`](file:///Users/vidhanmanihar/hookrelay/services/delivery-worker/.env.example))
+**`services/delivery-worker/.env`** (see [`services/delivery-worker/.env.example`](services/delivery-worker/.env.example))
 ```env
 MONGO_URI=mongodb://localhost:27017/hookrelay
 WORKER_ID=worker-1
