@@ -136,6 +136,36 @@ sequenceDiagram
 
 ---
 
+## Live Dashboard Walkthrough
+
+The screenshots below walk through an end-to-end webhook lifecycle inside the HookRelay dashboard—from registering a destination to observing a verified `HTTP 200` delivery.
+
+### 1. Registering a Webhook Destination
+
+A user opens the **Create endpoint** modal to register `Orders Webhook` targeting `http://localhost:9000/webhook` and subscribes it to `order.created` and `payment.succeeded`. The **Endpoint Service** validates the URL (including SSRF checks) and generates a unique 32-byte `HMAC-SHA256` signing secret.
+
+![Create Endpoint Modal](demo-1-create-endpoint.jpg)
+
+### 2. Active Endpoint & Event Subscriptions
+
+Once created, `Orders Webhook` appears in the **Endpoints** table marked `Active`, displaying its subscribed event tags (`order.created`, `payment.succeeded`) alongside quick status toggle and delete controls.
+
+![Registered Endpoints Table](demo-2-endpoints-list.jpg)
+
+### 3. Publishing an Event
+
+From **Send Event**, an `order.created` event with a JSON order payload (`ord_1042`) is published. The **Gateway Service** authenticates the JWT and proxies the payload to the **Ingest Service**, which validates the JSON object, persists the `Event`, matches active subscribers, and inserts a `pending` `DeliveryJob` into MongoDB.
+
+![Send Event Form](demo-3-send-event.jpg)
+
+### 4. Atomic Delivery & Live Observability
+
+The **Delivery Worker** atomically claims the pending job (`findOneAndUpdate` with a unique `claimToken`), signs the raw JSON body with `HMAC-SHA256`, delivers the `POST` request, and records a `DeliveryAttempt`. In the **Deliveries** view, the job transitions to **Delivered** (`1 / 5` attempts) with `HTTP 200` in `91 ms`.
+
+![Deliveries Observability View](demo-4-deliveries.jpg)
+
+---
+
 ## Verifying Webhook Signatures & Deduplicating Deliveries
 
 Every outbound webhook request includes these headers:
@@ -229,6 +259,8 @@ hookrelay/
 | `PATCH` | `/api/endpoints/:id/status` | JWT | Enable or disable an endpoint (`isActive`) |
 | `DELETE` | `/api/endpoints/:id` | JWT | Delete an endpoint |
 | `POST` | `/api/events` | JWT | Ingest an event (`eventType`, `data`) and create delivery jobs |
+| `GET` | `/api/events` | JWT | List recent ingested events and total event count |
+| `GET` | `/api/deliveries` | JWT | List delivery jobs, status summary, retry schedules, and attempt history |
 
 ---
 
@@ -364,7 +396,7 @@ node scripts/smoke-test.js
 - [x] Event ingestion & fan-out to subscribed active endpoints
 - [x] Atomic MongoDB job claiming with `claimToken` fencing & stale lock recovery
 - [x] `HMAC-SHA256` request signing, exponential backoff retries, and dead-letter handling
-- [ ] Delivery history & attempt inspection API wired to the dashboard's **Deliveries** view
+- [x] Delivery history & attempt inspection API wired to the dashboard's **Deliveries** view
 - [ ] Manual replay endpoint for `dead` jobs
 
 ---
