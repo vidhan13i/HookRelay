@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const Endpoint = require("../models/Endpoint");
+const { assertSafeWebhookUrl } = require("../../../shared/security/ssrf");
 
 const createEndpoint = async (userId, data) => {
     const { name, url, events = [] } = data;
@@ -25,6 +26,8 @@ const createEndpoint = async (userId, data) => {
             { statusCode: 400 }
         );
     }
+
+    await assertSafeWebhookUrl(url);
 
     const endpoint = await Endpoint.create({
         name: name.trim(),
@@ -120,6 +123,7 @@ const updateEndpoint = async (userId, endpointId, data) => {
         }
 
         updates.url = updates.url.trim();
+        await assertSafeWebhookUrl(updates.url);
     }
 
     if (updates.events !== undefined) {

@@ -8,6 +8,10 @@ const DeliveryAttempt = require("../models/DeliveryAttempt");
 const DeliveryJob = require("../models/DeliveryJob");
 
 const { getRetryDelay } = require("../utils/retry");
+const {
+    assertSafeWebhookUrl,
+    createSafeAgents
+} = require("../../../shared/security/ssrf");
 
 const REQUEST_TIMEOUT = Number(
     process.env.REQUEST_TIMEOUT || 10000
@@ -19,6 +23,7 @@ const processDelivery = async (job) => {
     let statusCode = null;
     let errorMessage = null;
     let success = false;
+    let nonRetryable = false;
 
     const nextAttemptNumber = job.attempts + 1;
 
@@ -59,7 +64,17 @@ const processDelivery = async (job) => {
             throw new Error("Endpoint secret not found");
         }
 
-        // 3. Prepare payload
+        // 3. SSRF guard: validate destination URL & pin resolved IPs
+        const { url: parsedUrl, addresses } = await assertSafeWebhookUrl(
+            endpoint.url
+        );
+
+        const { httpAgent, httpsAgent } = createSafeAgents(
+            parsedUrl.hostname,
+            addresses
+        );
+
+        // 4. Prepare payload
         const payload = {
             id: String(event._id),
             eventType: event.eventType,
@@ -69,18 +84,21 @@ const processDelivery = async (job) => {
 
         const rawBody = JSON.stringify(payload);
 
-        // 4. Generate HMAC SHA-256 signature
+        // 5. Generate HMAC SHA-256 signature
         const signature = crypto
             .createHmac("sha256", endpoint.secret)
             .update(rawBody)
             .digest("hex");
 
-        // 5. Send webhook request
+        // 6. Send webhook request (redirects disabled to prevent SSRF bypass)
         const response = await axios.post(
             endpoint.url,
             rawBody,
             {
                 timeout: REQUEST_TIMEOUT,
+                maxRedirects: 0,
+                httpAgent,
+                httpsAgent,
 
                 headers: {
                     "Content-Type": "application/json",
@@ -104,6 +122,10 @@ const processDelivery = async (job) => {
         }
 
     } catch (error) {
+        if (error.code === "SSRF_BLOCKED") {
+            nonRetryable = true;
+        }
+
         errorMessage = error.response
             ? `HTTP ${error.response.status}`
             : error.message;
@@ -159,8 +181,8 @@ const processDelivery = async (job) => {
         return;
     }
 
-    // 8. Maximum attempts reached
-    if (nextAttemptNumber >= job.maxAttempts) {
+    // 8. Maximum attempts reached or non-retryable policy block
+    if (nonRetryable || nextAttemptNumber >= job.maxAttempts) {
         const result = await DeliveryJob.updateOne(
             ownershipFilter,
             {
