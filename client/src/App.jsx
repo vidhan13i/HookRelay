@@ -7,7 +7,7 @@ import {
 
 import {
   loginUser, registerUser, getEndpoints, createEndpoint,
-  updateEndpointStatus, deleteEndpoint, sendEvent,
+  updateEndpointStatus, deleteEndpoint, sendEvent, getEvents, getDeliveries,
 } from "./services/api";
 
 const initialForm = { name: "", url: "", events: "user.created" };
@@ -16,6 +16,18 @@ function App() {
   const [token, setToken] = useState(localStorage.getItem("hookrelay_token"));
   const [page, setPage] = useState("Overview");
   const [endpoints, setEndpoints] = useState([]);
+  const [eventsCount, setEventsCount] = useState(0);
+  const [deliveries, setDeliveries] = useState([]);
+  const [deliverySummary, setDeliverySummary] = useState({
+    total: 0,
+    delivered: 0,
+    retrying: 0,
+    processing: 0,
+    pending: 0,
+    dead: 0,
+  });
+  const [deliveryFilter, setDeliveryFilter] = useState("all");
+  const [deliveriesLoading, setDeliveriesLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [modal, setModal] = useState(false);
   const [form, setForm] = useState(initialForm);
@@ -42,9 +54,37 @@ function App() {
     }
   };
 
+  const loadDeliveries = async (status = deliveryFilter) => {
+    try {
+      setDeliveriesLoading(true);
+      const [eventsRes, deliveriesRes] = await Promise.all([
+        getEvents(),
+        getDeliveries(status),
+      ]);
+      setEventsCount(eventsRes.data?.count ?? 0);
+      setDeliveries(deliveriesRes.data?.deliveries || []);
+      if (deliveriesRes.data?.summary) {
+        setDeliverySummary(deliveriesRes.data.summary);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || "Could not load delivery history.");
+    } finally {
+      setDeliveriesLoading(false);
+    }
+  };
+
   useEffect(() => {
-    if (token) loadEndpoints();
+    if (token) {
+      loadEndpoints();
+      loadDeliveries("all");
+    }
   }, [token]);
+
+  useEffect(() => {
+    if (token && page === "Deliveries") {
+      loadDeliveries(deliveryFilter);
+    }
+  }, [page, deliveryFilter]);
 
   const handleAuth = async (e) => {
     e.preventDefault();
@@ -121,6 +161,7 @@ function App() {
       setNotice(
         `Event accepted. ${response.data.matchedEndpoints ?? 0} endpoint(s) matched; ${response.data.jobsCreated ?? 0} delivery job(s) created.`
       );
+      await loadDeliveries(deliveryFilter);
     } catch (err) {
       setError(err.response?.data?.message || err.message || "Could not send event.");
     }
@@ -203,8 +244,8 @@ function App() {
               <div className="stats-grid">
                 <Stat icon={Webhook} label="Total endpoints" value={endpoints.length} detail="Registered endpoints"/>
                 <Stat icon={CheckCircle2} label="Active endpoints" value={activeCount} detail="Currently enabled"/>
-                <Stat icon={Activity} label="Events received" value="—" detail="Event history API pending"/>
-                <Stat icon={Zap} label="Deliveries" value="—" detail="Delivery history API pending"/>
+                <Stat icon={Activity} label="Events received" value={eventsCount} detail="Ingested events"/>
+                <Stat icon={Zap} label="Deliveries" value={deliverySummary.total} detail={`${deliverySummary.delivered} delivered · ${deliverySummary.retrying} retrying · ${deliverySummary.dead} dead`}/>
               </div>
               <div className="panel">
                 <div className="panel-heading"><div><h2>Recent endpoints</h2><p className="muted">Your registered webhook destinations</p></div><button className="secondary" onClick={() => setPage("Endpoints")}>View all <ArrowUpRight size={15}/></button></div>
@@ -237,8 +278,30 @@ function App() {
 
           {page === "Deliveries" && (
             <>
-              <div className="page-heading"><div><div className="eyebrow">OBSERVABILITY</div><h1>Deliveries</h1><p className="muted">Monitor webhook attempts and retry activity.</p></div></div>
-              <div className="empty-state"><Clock size={32}/><h2>Delivery history API not connected yet</h2><p>Worker delivery processing is implemented. We'll add a read API for attempts, retry schedules and dead-letter jobs next.</p></div>
+              <div className="page-heading">
+                <div><div className="eyebrow">OBSERVABILITY</div><h1>Deliveries</h1><p className="muted">Monitor webhook attempts, retry schedules, and dead-letter jobs.</p></div>
+                <button className="secondary" onClick={() => loadDeliveries(deliveryFilter)}><RefreshCw size={16}/> Refresh</button>
+              </div>
+              <div className="filter-row">
+                {[
+                  ["all", `All (${deliverySummary.total})`],
+                  ["delivered", `Delivered (${deliverySummary.delivered})`],
+                  ["retrying", `Retrying (${deliverySummary.retrying})`],
+                  ["dead", `Dead-letter (${deliverySummary.dead})`],
+                  ["pending", `Pending (${deliverySummary.pending})`],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    className={`filter-chip ${deliveryFilter === key ? "selected" : ""}`}
+                    onClick={() => setDeliveryFilter(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="panel">
+                <DeliveryTable deliveries={deliveries} loading={deliveriesLoading} />
+              </div>
             </>
           )}
 
@@ -297,6 +360,78 @@ function EndpointTable({endpoints,loading,onToggle,onDelete}) {
         <td><div className="actions"><button title="Toggle status" onClick={() => onToggle(ep)}><Power size={16}/></button><button title="Delete endpoint" onClick={() => onDelete(ep)}><Trash2 size={16}/></button></div></td>
       </tr>)}</tbody>
     </table></div>
+  );
+}
+
+function DeliveryTable({ deliveries, loading }) {
+  if (loading) return <div className="empty-state">Loading deliveries…</div>;
+  if (!deliveries.length) {
+    return (
+      <div className="empty-state">
+        <Clock size={30} />
+        <h2>No delivery jobs yet</h2>
+        <p>Publish an event from the Send Event tab to watch the delivery worker process it.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>EVENT</th>
+            <th>ENDPOINT</th>
+            <th>STATUS</th>
+            <th>ATTEMPTS</th>
+            <th>LATEST RESPONSE</th>
+            <th>NEXT RETRY / NOTE</th>
+          </tr>
+        </thead>
+        <tbody>
+          {deliveries.map((job) => {
+            const latest = job.latestAttempt;
+            const retryOrNote =
+              job.status === "retrying" && job.nextRetryAt
+                ? `Next retry: ${new Date(job.nextRetryAt).toLocaleTimeString()}`
+                : job.lastError || (job.status === "delivered" ? "Completed" : "Queued");
+
+            return (
+              <tr key={job.id}>
+                <td>
+                  <strong>{job.event?.eventType || "unknown.event"}</strong>
+                  <div className="muted tiny">{String(job.id).slice(-8)}</div>
+                </td>
+                <td className="url-cell">
+                  <strong>{job.endpoint?.name || "Endpoint"}</strong>
+                  <div className="muted tiny">{job.endpoint?.url || "—"}</div>
+                </td>
+                <td>
+                  <span className={`pill ${job.status}`}>{job.status}</span>
+                </td>
+                <td>
+                  {job.attempts} / {job.maxAttempts}
+                </td>
+                <td>
+                  {latest ? (
+                    <>
+                      <span>{latest.statusCode ? `HTTP ${latest.statusCode}` : "Network error"}</span>
+                      <div className="muted tiny">
+                        {latest.responseTime != null ? `${latest.responseTime} ms` : ""}
+                      </div>
+                    </>
+                  ) : (
+                    <span className="muted">Pending</span>
+                  )}
+                </td>
+                <td className="url-cell" title={retryOrNote}>
+                  {retryOrNote}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

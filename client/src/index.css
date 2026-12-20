@@ -69,9 +69,15 @@ td strong { color: #f0f3fa; }
 .url-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9cabc2; }
 .event-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .event-tags span { padding: 5px 7px; border-radius: 5px; color: #aaa3ff; background: #29264e; font-size: 10px; }
-.pill { border-radius: 20px; padding: 5px 9px; font-size: 10px; }
-.pill.active { background: #123a32; color: #55dcb0; }
-.pill.inactive { background: #382532; color: #e69aaa; }
+.pill { border-radius: 20px; padding: 5px 9px; font-size: 10px; font-weight: 600; text-transform: capitalize; display: inline-block; }
+.pill.active, .pill.delivered { background: #123a32; color: #55dcb0; }
+.pill.inactive, .pill.dead { background: #391d2a; color: #ff9bab; }
+.pill.retrying { background: #3a2d14; color: #fbbf24; }
+.pill.pending, .pill.processing { background: #232852; color: #a99fff; }
+.filter-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.filter-chip { border: 1px solid #2a3853; background: #111a2b; color: #9ba8bd; border-radius: 20px; padding: 7px 12px; font-size: 11px; font-weight: 600; }
+.filter-chip:hover { color: #fff; border-color: #425478; }
+.filter-chip.selected { background: #29264e; color: #c4bfff; border-color: #6658ed; }
 .actions { display: flex; gap: 7px; }
 .actions button, .icon-button { border: 1px solid #303d55; background: #172238; color: #aab7cb; padding: 7px; border-radius: 6px; display: inline-flex; }
 .actions button:hover { color: #fff; background: #293752; }

@@ -75,6 +75,30 @@ const ingestEvent = async (userId, eventType, data) => {
     };
 };
 
+const getEvents = async (userId, limit = 50) => {
+    if (!mongoose.isValidObjectId(userId)) {
+        const error = new Error("Invalid user ID");
+        error.statusCode = 400;
+        throw error;
+    }
+
+    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+
+    const [events, count] = await Promise.all([
+        Event.find({ userId })
+            .sort({ createdAt: -1 })
+            .limit(safeLimit)
+            .lean(),
+        Event.countDocuments({ userId })
+    ]);
+
+    return {
+        count,
+        events
+    };
+};
+
 module.exports = {
-    ingestEvent
+    ingestEvent,
+    getEvents
 };

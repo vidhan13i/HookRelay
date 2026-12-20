@@ -9,6 +9,7 @@ const morgan = require("morgan");
 const connectDB = require("./config/db");
 
 const eventRoutes = require("./routes/event.routes");
+const deliveryRoutes = require("./routes/delivery.routes");
 
 const errorHandler = require("./middleware/errorHandler");
 
@@ -37,6 +38,9 @@ app.get("/health", (req, res) => {
 
 // Event routes
 app.use("/api/events", eventRoutes);
+
+// Delivery history routes
+app.use("/api/deliveries", deliveryRoutes);
 
 // Not found handler
 app.use((req, res) => {

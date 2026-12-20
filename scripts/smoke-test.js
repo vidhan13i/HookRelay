@@ -282,6 +282,21 @@ async function runSmokeTest() {
         const attempts = await attemptsCol.find({}).toArray();
         assert.equal(attempts.length, 2);
 
+        // 5. Verify Gateway read APIs (GET /api/events & GET /api/deliveries)
+        const eventsListRes = await axios.get(`${gatewayBase}/events`, {
+            headers: authHeaders
+        });
+        assert.equal(eventsListRes.status, 200);
+        assert.equal(eventsListRes.data.count, 1);
+
+        const deliveriesListRes = await axios.get(`${gatewayBase}/deliveries`, {
+            headers: authHeaders
+        });
+        assert.equal(deliveriesListRes.status, 200);
+        assert.equal(deliveriesListRes.data.summary.total, 2);
+        assert.equal(deliveriesListRes.data.summary.delivered, 1);
+        assert.equal(deliveriesListRes.data.summary.retrying, 1);
+
         console.log("END-TO-END SMOKE TEST PASSED:", {
             gatewayPort,
             endpointPort,

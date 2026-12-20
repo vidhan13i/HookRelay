@@ -18,4 +18,10 @@ router.post(
     asyncHandler(eventController.createEvent)
 );
 
+// List recent events for authenticated user
+router.get(
+    "/",
+    asyncHandler(eventController.getEvents)
+);
+
 module.exports = router;

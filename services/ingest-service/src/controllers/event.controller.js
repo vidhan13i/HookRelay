@@ -1,5 +1,5 @@
 
-const { ingestEvent } = require("../services/ingest.service");
+const { ingestEvent, getEvents: listEvents } = require("../services/ingest.service");
 
 const createEvent = async (req, res) => {
 
@@ -40,6 +40,17 @@ const createEvent = async (req, res) => {
     });
 };
 
+const getEvents = async (req, res) => {
+    const result = await listEvents(req.user.userId, req.query.limit);
+
+    return res.status(200).json({
+        success: true,
+        count: result.count,
+        events: result.events
+    });
+};
+
 module.exports = {
-    createEvent
+    createEvent,
+    getEvents
 };

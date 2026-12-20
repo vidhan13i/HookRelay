@@ -59,4 +59,7 @@ router.use("/endpoints", endpointProxy);
 // Forward event requests
 router.use("/events", ingestProxy);
 
+// Forward delivery history requests
+router.use("/deliveries", ingestProxy);
+
 module.exports = router;
