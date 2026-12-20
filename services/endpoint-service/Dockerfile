@@ -1,12 +1,13 @@
 FROM node:20-alpine
 
-WORKDIR /app
+WORKDIR /app/endpoint-service
 
-COPY package*.json ./
+COPY endpoint-service/package*.json ./
 
 RUN npm ci --omit=dev
 
-COPY src ./src
+COPY shared /app/shared
+COPY endpoint-service/src ./src
 
 EXPOSE 4001
 

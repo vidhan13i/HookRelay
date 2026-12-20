@@ -1,12 +1,12 @@
 FROM node:20-alpine
 
-WORKDIR /app
+WORKDIR /app/gateway-service
 
-COPY package*.json ./
+COPY gateway-service/package*.json ./
 
-RUN npm install
+RUN npm ci --omit=dev
 
-COPY . .
+COPY gateway-service/src ./src
 
 EXPOSE 4000
 

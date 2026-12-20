@@ -239,7 +239,16 @@ hookrelay/
 
 ### 1. Start MongoDB (Docker)
 
-`docker-compose.yml` is **MongoDB-only** for local development—the Node.js services and React client run locally via `npm run dev` (individual service `Dockerfile`s are not wired into Compose yet).
+`docker-compose.yml` is **MongoDB-only** for local development—the Node.js services and React client run locally via `npm run dev` (individual service `Dockerfile`s are not wired into Compose).
+
+If you build a service image directly, pass `services/` as the Docker build context so `services/shared/` is included:
+
+```sh
+docker build -f services/gateway-service/Dockerfile services
+docker build -f services/endpoint-service/Dockerfile services
+docker build -f services/ingest-service/Dockerfile services
+docker build -f services/delivery-worker/Dockerfile services
+```
 
 ```sh
 docker compose up -d
