@@ -366,3 +366,46 @@ node scripts/smoke-test.js
 - [x] `HMAC-SHA256` request signing, exponential backoff retries, and dead-letter handling
 - [ ] Delivery history & attempt inspection API wired to the dashboard's **Deliveries** view
 - [ ] Manual replay endpoint for `dead` jobs
+
+---
+
+## AI-Assisted Development & Engineering Analysis
+
+### Overview
+
+During development and hardening of HookRelay—across the **Gateway Service**, **Endpoint Service**, **Ingest Service**, **Delivery Worker**, and React + Vite client—**Code0** was used as an engineering analysis companion alongside manual code inspection and testing. The focus was on reviewing cross-service architecture, inspecting module dependencies, debugging MongoDB worker locking, auditing retry behavior and security boundaries, and structuring test scenarios.
+
+### AI-Assisted Development Activities
+
+| Activity | AI-Assisted Analysis | Engineering Outcome |
+| --- | --- | --- |
+| **Architecture Review** | Reviewed React-to-Gateway API communication, Gateway reverse-proxying to the Endpoint and Ingest services, endpoint management, event ingestion, subscription matching, and worker delivery. | Highlighted architectural trade-offs and weaknesses: non-atomic event and job creation across separate writes, shared database/model schema coupling, and MongoDB polling overhead. |
+| **Code Dependency Graph** | Used **Code0 Graph** to map relationships across client modules, backend services, shared modules, scripts, and third-party packages. | Clarified module boundaries, shared-code touchpoints (`services/shared/models` and `services/shared/security`), and overall project structure. |
+| **MongoDB Worker Debugging** | Analyzed `findOneAndUpdate` filter/update semantics, atomic job claiming, `claimToken` fencing, `lockedAt` timestamps, retry eligibility, MongoDB connection configuration, worker concurrency, and stale-lock recovery. | Identified conditions under which an eligible-looking job can appear unclaimed (such as concurrent/duplicate worker processes, `nextRetryAt` timestamps or null/missing fields, and unclosed worker shutdown paths). |
+| **Retry Mechanism Review** | Inspected exponential backoff delays, `maxAttempts` enforcement, `dead` (dead-letter) transitions, worker crash recovery via expired locks, and duplicate delivery risks under at-least-once semantics. | Documented the configured retry schedule (`1 minute`, `5 minutes`, `30 minutes`, and `2 hours`) and receiver deduplication on `X-HookRelay-Delivery`. During its review, Code0 reported **five Delivery Worker tests passing** in that specific run. |
+| **Security Review** | Audited JWT authentication, user ownership checks on endpoints, `HMAC-SHA256` payload signatures, webhook URL validation, SSRF protection, and environment variable handling. | Distinguished **verified protections** (`bcrypt` + JWT auth, user-scoped endpoint queries, `HMAC-SHA256` signing, IP/DNS SSRF checks with `maxRedirects: 0`) from **recommended improvements** (enabling MongoDB authentication in production, strict `JWT_SECRET` lifecycle/rotation and validation policies, and keeping `ALLOW_PRIVATE_WEBHOOK_URLS` disabled outside local dev). |
+| **Testing Strategy** | Generated test scenarios covering registration/login, endpoint CRUD, event ingestion, subscription matching, `2xx` delivery, failed delivery, exponential retries, dead-letter handling, and concurrent workers. | Produced a structured testing plan to guide test authoring; this plan serves as coverage guidance rather than proof that every scenario in the plan was executed. |
+
+### Code Dependency Graph
+
+The Code0 dependency graph below illustrates how modules across the React client, backend services, shared utilities, standalone scripts, and third-party packages connect:
+
+![Code0 Dependency Graph](code0-dependency-graph.jpg)
+
+**Graph Legend:**
+- **Blue:** Client modules (`client`)
+- **Orange:** Backend service modules (`services`)
+- **Green:** Scripts (`scripts`)
+- **Grey:** Third-party dependencies
+- **Arrows:** Dependency direction (pointing toward the depended-on module)
+- **Node size:** Number of connections
+
+Using this view makes it easier to spot cross-service coupling (such as multiple services depending on `shared/models`, `security`, and `mongoose`) and keep the React frontend and standalone scripts cleanly decoupled from backend internals.
+
+### Human Verification and Engineering Responsibility
+
+All AI-assisted findings, diagnostics, and recommendations were manually reviewed against the actual HookRelay codebase, MongoDB state, and runtime behavior. Final architectural decisions, security trade-offs, code changes, and verification remained the developer's responsibility.
+
+### Limitations
+
+AI-assisted analysis supports faster inspection and structured reviews, but it does not replace end-to-end integration testing under realistic failure modes, formal production security auditing, or load and performance testing.
