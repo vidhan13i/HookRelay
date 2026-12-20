@@ -16,7 +16,7 @@ const proxyRequest = (serviceUrl) => {
             }
 
             // Remove the /api prefix before forwarding
-            const downstreamPath = req.originalUrl.replace(/^\/api/, "");
+            const downstreamPath = req.originalUrl;
 
             const response = await axios({
                 method: req.method,
