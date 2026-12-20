@@ -192,11 +192,13 @@ hookrelay/
 │       ├── App.jsx                     # Auth, Overview, Endpoints, Send Event, Deliveries, Settings
 │       └── services/api.js             # Axios client with JWT bearer interceptor
 └── services/
-    ├── shared/                         # Canonical Mongoose model factories shared across services
-    │   └── models/
-    │       ├── Endpoint.js
-    │       ├── Event.js
-    │       └── DeliveryJob.js
+    ├── shared/                         # Canonical Mongoose model factories & SSRF guard
+    │   ├── models/
+    │   │   ├── Endpoint.js
+    │   │   ├── Event.js
+    │   │   └── DeliveryJob.js
+    │   └── security/
+    │       └── ssrf.js                 # IP/DNS SSRF guard, IP pinning, redirect block
     ├── gateway-service/                # Auth + rate-limited API Gateway (:4000)
     ├── endpoint-service/               # Endpoint CRUD, URL validation, secret generation (:4001)
     ├── ingest-service/                 # Event validation & DeliveryJob fan-out (:4002)
@@ -320,6 +322,38 @@ cd client && npm install && npm run dev
 ```
 
 Once running, open `http://localhost:5173`, create an account, register a webhook endpoint (save the generated signing secret), and send a test event from the **Send Event** tab.
+
+---
+
+## SSRF Protection
+
+HookRelay blocks Server-Side Request Forgery (SSRF) at both **endpoint registration/update** (`endpoint-service`) and **outbound delivery time** (`delivery-worker`):
+
+- Enforces `http://` and `https://` URLs with no embedded credentials.
+- Blocks `localhost`, `.local`, `.internal`, loopback (`127.0.0.0/8`, `::1`), RFC1918 private ranges (`10/8`, `172.16/12`, `192.168/16`), CGNAT (`100.64/10`), link-local/cloud metadata (`169.254/16`, `fe80::/10`), IPv4-mapped IPv6 (`::ffff:...`), and multicast/reserved CIDRs.
+- Resolves DNS before connecting and pins the TCP `lookup` to the verified IP(s) with `maxRedirects: 0` to prevent DNS rebinding and open-redirect pivots.
+- For local smoke tests against a `127.0.0.1` receiver, set `ALLOW_PRIVATE_WEBHOOK_URLS=true` explicitly (defaults to `false`).
+
+---
+
+## Testing
+
+### Unit Tests (per service)
+
+```sh
+npm --prefix services/endpoint-service test
+npm --prefix services/ingest-service test
+npm --prefix services/delivery-worker test
+npm --prefix services/gateway-service test
+```
+
+### End-to-End Smoke Test
+
+Requires MongoDB running on `localhost:27017` (`docker compose up -d`). Spawns all 4 services against an isolated `hookrelay_smoke_test` database and a local HTTP receiver, exercises auth → endpoint creation → event ingestion → delivery → HMAC verification → retry recording, and cleans up automatically:
+
+```sh
+node scripts/smoke-test.js
+```
 
 ---
 
